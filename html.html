@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gamer'sHome</title>
+<style>
+:root{--bg:#121130;--card:#1d1b45;--ink:#f1f0ff;--mute:#aeabd6;--line:#343168;--main:#8b78ff;--hot:#ffc53d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:16px 16px 90px}
+input,button{font:inherit;border-radius:10px;padding:10px 12px}
+input{display:block;width:100%;margin:6px 0 12px;background:var(--card);color:var(--ink);border:1px solid var(--line)}
+button{background:var(--main);color:var(--bg);border:0;font-weight:600;margin:4px 4px 4px 0}
+.c{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin:8px 0}
+.c small{display:block;color:var(--mute)}
+.note{background:var(--hot);color:var(--bg);border-radius:12px;padding:12px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line)}
+nav button{flex:1;margin:0;background:none;color:var(--mute);border-radius:0}
+nav button.on{color:var(--ink);box-shadow:inset 0 3px var(--main)}
+</style></head><body>
+<main id="v">Loading…</main><nav id="n"></nav>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+const cfg={apiKey:"AIzaSyBbdv-UCReRvRzb4O0wd3ORo3-S_bE_EvM",authDomain:"gamer-shome.firebaseapp.com",projectId:"gamer-shome",storageBucket:"gamer-shome.firebasestorage.app",messagingSenderId:"845443342057",appId:"1:845443342057:web:6adea1e657454d127d1a78"};
+firebase.initializeApp(cfg);
+const auth=firebase.auth(),db=firebase.firestore();
+const maker=firebase.initializeApp(cfg,'maker').auth(); // creates members without logging you out
+maker.setPersistence('none');
+let me=null,users=[],tab='Home',open=null,stopMe,stopAll,setup=false,busy=false;
+
+const esc=x=>String(x||'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const mail=n=>'u'+[...new TextEncoder().encode(n.trim().toLowerCase())].map(b=>b.toString(16).padStart(2,'0')).join('')+'@gamershome.app';
+const val=id=>document.getElementById(id).value.trim();
+const admin=()=>me&&(me.role=='owner'||me.role=='admin');
+const field=(id,label,type='text',value='')=>`<label>${label}<input id="${id}" type="${type}" value="${esc(value)}" autocapitalize="off"></label>`;
+
+function loginScreen(msg=''){
+  n.innerHTML='';
+  v.innerHTML=`<h1>🎮 Gamer'sHome</h1>
+  <p class="note">${setup?'First time: create the OWNER account. Use your exact eFootball username.':'Important: join with your exact eFootball username. Only members added by the admin can log in.'}</p>
+  ${field('u','Username')}${field('p','Password (6 or more characters)','password')}
+  <button data-a="${setup?'own':'in'}">${setup?'Create owner account':'Log in'}</button><p>${esc(msg)}</p>`;
+}
+
+async function start(user){
+  if(busy)return;
+  stopMe&&stopMe();stopAll&&stopAll();stopAll=null;me=null;
+  try{
+    const owner=await db.doc('config/owner').get();
+    setup=!owner.exists;
+    if(!user||setup)return loginScreen();
+    stopMe=db.doc('users/'+user.uid).onSnapshot(d=>{
+      if(!d.exists||d.data().blocked){auth.signOut().then(()=>loginScreen('This account is not allowed in. Ask an admin.'));return}
+      me={id:d.id,...d.data()};
+      if(!stopAll)stopAll=db.collection('users').orderBy('name').onSnapshot(s=>{users=s.docs.map(x=>({id:x.id,...x.data()}));draw()});
+      draw();
+    },e=>loginScreen(e.message));
+  }catch(e){loginScreen('Cannot connect: '+e.message)}
+}
+
+function person(u){
+  let h=`<div class="c"><b data-a="open" data-id="${u.id}">${esc(u.name)}</b><small>${u.role}${u.blocked?', blocked':''}. Tap the name for details.</small>`;
+  if(open==u.id){
+    h+=`<p>Team: ${esc(u.team)||'not set'}<br>Squad: ${esc(u.squad)||'not set'}</p>`;
+    const can=u.id!=me.id&&u.role!='owner'&&(me.role=='owner'||(admin()&&u.role=='member'));
+    if(can){
+      h+=`<button data-a="block" data-id="${u.id}">${u.blocked?'Unblock':'Block'}</button><button data-a="del" data-id="${u.id}">Remove</button>`;
+      if(me.role=='owner')h+=`<button data-a="role" data-id="${u.id}">${u.role=='admin'?'Remove as admin':'Make admin'}</button>`;
+    }
+  }
+  return h+'</div>';
+}
+
+function draw(){
+  if(!me)return;
+  const tabs=['Home','Members','Me',...(admin()?['Admin']:[])];
+  if(!tabs.includes(tab))tab='Home';
+  n.innerHTML=tabs.map(t=>`<button class="${t==tab?'on':''}" data-a="tab" data-id="${t}">${t}</button>`).join('');
+  // keep what is being typed when the member list updates
+  const typed=[...v.querySelectorAll('input')].map(i=>[i.id,i.value]);
+  const was=v.dataset.tab;v.dataset.tab=tab;
+  if(tab=='Home')v.innerHTML=`<h1>Welcome, ${esc(me.name)}</h1><div class="c">${users.filter(u=>!u.blocked).length} members</div><div class="c"><small>Chat, results, rank and cups come in the next stages.</small></div>`;
+  if(tab=='Members')v.innerHTML='<h1>Members</h1>'+users.map(person).join('');
+  if(tab=='Me')v.innerHTML=`<h1>${esc(me.name)}</h1>${field('team','Team','text',me.team)}${field('squad','Squad (main players)','text',me.squad)}<button data-a="save">Save</button><button data-a="out">Log out</button>`;
+  if(tab=='Admin')v.innerHTML=`<h1>Add member</h1>${field('nu','eFootball username')}${field('np','Password for them (6 or more)')}<button data-a="add">Add member</button><p id="msg"></p><p>To block, remove or make admin, open Members and tap a name.</p>`;
+  if(was==tab)typed.forEach(([id,x])=>{const i=document.getElementById(id);if(i)i.value=x});
+}
+
+async function account(a,email,pass){
+  try{return await a.createUserWithEmailAndPassword(email,pass)}
+  catch(e){if(e.code!='auth/email-already-in-use')throw e;return a.signInWithEmailAndPassword(email,pass)}
+}
+const profile=(name,role)=>({name,role,blocked:false,team:'',squad:''});
+function checkName(name,pass){
+  if(!name||mail(name).split('@')[0].length>64)throw Error('Username is empty or too long');
+  if(pass.length<6)throw Error('Password needs 6 or more characters');
+}
+
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-a]');if(!b)return;
+  const a=b.dataset.a,id=b.dataset.id,u=users.find(x=>x.id==id);
+  try{
+    if(a=='tab'){tab=id;draw()}
+    if(a=='open'){open=open==id?null:id;draw()}
+    if(a=='in')await auth.signInWithEmailAndPassword(mail(val('u')),val('p'));
+    if(a=='own'){
+      const name=val('u'),pass=val('p');checkName(name,pass);busy=true;
+      const c=await account(auth,mail(name),pass);
+      await db.doc('config/owner').set({uid:c.user.uid});
+      await db.doc('users/'+c.user.uid).set(profile(name,'owner'));
+      busy=false;start(c.user);
+    }
+    if(a=='add'){
+      const name=val('nu'),pass=val('np');checkName(name,pass);
+      if(users.some(x=>x.name.toLowerCase()==name.toLowerCase()))throw Error('That username is already a member');
+      const c=await account(maker,mail(name),pass);
+      await db.doc('users/'+c.user.uid).set(profile(name,'member'));
+      await maker.signOut();
+      document.getElementById('nu').value=document.getElementById('np').value='';
+      document.getElementById('msg').textContent=name+' added';
+    }
+    if(a=='block')await db.doc('users/'+id).update({blocked:!u.blocked});
+    if(a=='role')await db.doc('users/'+id).update({role:u.role=='admin'?'member':'admin'});
+    if(a=='del'){
+      if(b.textContent!='Tap again to remove'){b.textContent='Tap again to remove';return}
+      await db.doc('users/'+id).delete();
+    }
+    if(a=='save'){await db.doc('users/'+me.id).update({team:val('team'),squad:val('squad')});b.textContent='Saved'}
+    if(a=='out')await auth.signOut();
+  }catch(err){
+    busy=false;
+    const text=/invalid-credential|wrong-password|user-not-found|invalid-login/.test(err.code+err.message)?'Wrong username or password':err.message;
+    const m=document.getElementById('msg');
+    if(me&&m)m.textContent=text;else if(!me)loginScreen(text);else b.textContent='Failed, try again';
+  }
+});
+auth.onAuthStateChanged(start);
+</script></body></html>
