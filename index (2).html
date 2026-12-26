@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gamer'sHome</title>
+<style>
+:root{--bg:#121130;--card:#1d1b45;--ink:#f1f0ff;--mute:#aeabd6;--line:#343168;--main:#8b78ff;--hot:#ffc53d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:16px 16px 90px}
+input,button{font:inherit;border-radius:10px;padding:10px 12px}
+input{display:block;width:100%;margin:6px 0 12px;background:var(--card);color:var(--ink);border:1px solid var(--line)}
+button{background:var(--main);color:var(--bg);border:0;font-weight:600;margin:4px 4px 4px 0}
+.c{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin:8px 0}
+.c small{display:block;color:var(--mute)}
+.note{background:var(--hot);color:var(--bg);border-radius:12px;padding:12px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line)}
+nav button{flex:1;margin:0;background:none;color:var(--mute);border-radius:0}
+nav button.on{color:var(--ink);box-shadow:inset 0 3px var(--main)}
+.g{display:grid;grid-template-columns:1fr auto 1fr;gap:6px;align-items:center;text-align:center}.g input,select{width:100%;margin:0;padding:8px 4px;text-align:center}select{font:inherit;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px}nav button{font-size:.8rem;padding:12px 0}
+</style></head><body>
+<main id="v">Loading…</main><nav id="n"></nav>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.0/dist/tesseract.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+const cfg={apiKey:"AIzaSyBbdv-UCReRvRzb4O0wd3ORo3-S_bE_EvM",authDomain:"gamer-shome.firebaseapp.com",projectId:"gamer-shome",storageBucket:"gamer-shome.firebasestorage.app",messagingSenderId:"845443342057",appId:"1:845443342057:web:6adea1e657454d127d1a78"};
+firebase.initializeApp(cfg);
+const auth=firebase.auth(),db=firebase.firestore();
+const maker=firebase.initializeApp(cfg,'maker').auth(); // creates members without logging you out
+maker.setPersistence('none');
+let me=null,users=[],tab='Home',open=null,stopMe,stopAll,setup=false,busy=false;
+
+const esc=x=>String(x||'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const mail=n=>'u'+[...new TextEncoder().encode(n.trim().toLowerCase())].map(b=>b.toString(16).padStart(2,'0')).join('')+'@gamershome.app';
+const val=id=>document.getElementById(id).value.trim();
+const admin=()=>me&&(me.role=='owner'||me.role=='admin');
+const field=(id,label,type='text',value='')=>`<label>${label}<input id="${id}" type="${type}" value="${esc(value)}" autocapitalize="off"></label>`;
+
+function loginScreen(msg=''){
+  n.innerHTML='';
+  v.innerHTML=`<h1>🎮 Gamer'sHome</h1>
+  <p class="note">${setup?'First time: create the OWNER account. Use your exact eFootball username.':'Important: join with your exact eFootball username. Only members added by the admin can log in.'}</p>
+  ${field('u','Username')}${field('p','Password (6 or more characters)','password')}
+  <button data-a="${setup?'own':'in'}">${setup?'Create owner account':'Log in'}</button><p>${esc(msg)}</p>`;
+}
+
+async function start(user){
+  if(busy)return;
+  stopMe&&stopMe();stopAll&&stopAll();stopM&&stopM();stopAll=stopM=null;me=null;matches=[];form=null;note='';
+  try{
+    const owner=await db.doc('config/owner').get();
+    setup=!owner.exists;
+    if(!user||setup)return loginScreen();
+    stopMe=db.doc('users/'+user.uid).onSnapshot(d=>{
+      if(!d.exists||d.data().blocked){auth.signOut().then(()=>loginScreen('This account is not allowed in. Ask an admin.'));return}
+      me={id:d.id,...d.data()};
+      if(!stopM)stopM=db.collection('matches').onSnapshot(s=>{matches=s.docs.map(x=>({id:x.id,...x.data()}));draw()},e=>{note='Publish the new rules: '+e.message;draw()});
+      if(!stopAll)stopAll=db.collection('users').orderBy('name').onSnapshot(s=>{users=s.docs.map(x=>({id:x.id,...x.data()}));draw()});
+      draw();
+    },e=>loginScreen(e.message));
+  }catch(e){loginScreen('Cannot connect: '+e.message)}
+}
+
+function person(u){
+  let h=`<div class="c"><b data-a="open" data-id="${u.id}">${esc(u.name)}</b><small>${u.role}${u.blocked?', blocked':''}. Tap the name for details.</small>`;
+  if(open==u.id){
+    h+=`<p>Team: ${esc(u.team)||'not set'}<br>Squad: ${esc(u.squad)||'not set'}</p>`+history(u.id);
+    const can=u.id!=me.id&&u.role!='owner'&&(me.role=='owner'||(admin()&&u.role=='member'));
+    if(can){
+      h+=`<button data-a="block" data-id="${u.id}">${u.blocked?'Unblock':'Block'}</button><button data-a="del" data-id="${u.id}">Remove</button>`;
+      if(me.role=='owner')h+=`<button data-a="role" data-id="${u.id}">${u.role=='admin'?'Remove as admin':'Make admin'}</button>`;
+    }
+  }
+  return h+'</div>';
+}
+
+function draw(){
+  if(!me)return;
+  const tabs=['Home','Results','Rank','Members','Me',...(admin()?['Admin']:[])];
+  if(!tabs.includes(tab))tab='Home';
+  n.innerHTML=tabs.map(t=>`<button class="${t==tab?'on':''}" data-a="tab" data-id="${t}">${t}</button>`).join('');
+  // keep what is being typed when the member list updates
+  const typed=[...v.querySelectorAll('input[id]:not([type=file])')].map(i=>[i.id,i.value]);
+  const was=v.dataset.tab;v.dataset.tab=tab;
+  if(tab=='Home')v.innerHTML=`<h1>Welcome, ${esc(me.name)}</h1><div class="c">${users.filter(u=>!u.blocked).length} members</div>${rank(1)[0]?`<div class="note"><b>Player of the week</b><br>${esc(nameOf(rank(1)[0].u))}</div>`:''}<div class="c"><small>Chat and cups come in the next stages.</small></div>`;
+  if(tab=='Results')v.innerHTML=resultsPage();
+  if(tab=='Rank')v.innerHTML=rankPage();
+  if(tab=='Members')v.innerHTML='<h1>Members</h1>'+users.map(person).join('');
+  if(tab=='Me')v.innerHTML=`<h1>${esc(me.name)}</h1>${field('team','Team','text',me.team)}${field('squad','Squad (main players)','text',me.squad)}<button data-a="save">Save</button><button data-a="out">Log out</button>`;
+  if(tab=='Admin')v.innerHTML=`<h1>Add member</h1>${field('nu','eFootball username')}${field('np','Password for them (6 or more)')}<button data-a="add">Add member</button><p id="msg"></p><p>To block, remove or make admin, open Members and tap a name.</p>`;
+  if(was==tab)typed.forEach(([id,x])=>{const i=document.getElementById(id);if(i)i.value=x});
+}
+
+async function account(a,email,pass){
+  try{return await a.createUserWithEmailAndPassword(email,pass)}
+  catch(e){if(e.code!='auth/email-already-in-use')throw e;return a.signInWithEmailAndPassword(email,pass)}
+}
+const profile=(name,role)=>({name,role,blocked:false,team:'',squad:''});
+function checkName(name,pass){
+  if(!name||mail(name).split('@')[0].length>64)throw Error('Username is empty or too long');
+  if(pass.length<6)throw Error('Password needs 6 or more characters');
+}
+
+// ---- stage two: screenshot results and weekly rank ----
+const KEYS=['Possession','Shots','Shots on Target','Fouls','Offsides','Corner Kicks','Free Kicks','Passes','Successful Passes','Crosses','Interceptions','Tackles','Saves'];
+let matches=[],form=null,note='',stopM=null;
+const nameOf=id=>(users.find(u=>u.id==id)||{}).name||'former member';
+const when=m=>m.at?m.at.toDate():new Date();
+const monday=(back=0)=>{const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()-(d.getDay()+6)%7-7*back);return d};
+function rank(back){
+  const from=monday(back),to=monday(back-1),pair={},t={};
+  matches.filter(m=>m.status=='approved'&&when(m)>=from&&when(m)<to).sort((a,b)=>when(a)-when(b)).forEach(m=>{
+    const k=[m.u1,m.u2].sort().join();pair[k]=(pair[k]||0)+1;if(pair[k]>3)return;
+    [[m.u1,m.g1,m.g2],[m.u2,m.g2,m.g1]].forEach(([u,a,b])=>{t[u]=t[u]||{u,games:0,wins:0};t[u].games++;if(+a>+b)t[u].wins++});
+  });
+  return Object.values(t).filter(x=>users.some(u=>u.id==x.u&&!u.blocked)).sort((a,b)=>b.games-a.games||b.wins-a.wins);
+}
+const rankPage=()=>'<h1>This week</h1>'+(rank(0).map((x,i)=>`<div class="c"><b>${i+1}. ${esc(nameOf(x.u))}</b><small>${x.games} games, ${x.wins} wins</small></div>`).join('')||'<p>No approved games yet this week.</p>')+'<p><small>Games first, then wins. At most 3 games between the same two players count each week.</small></p>';
+function history(id){
+  const list=matches.filter(m=>m.status=='approved'&&(m.u1==id||m.u2==id)).sort((a,b)=>when(b)-when(a));
+  let w=0,d=0,goals=0;const tot={};
+  list.forEach(m=>{const i=m.u1==id?0:1,g=[+m.g1,+m.g2];goals+=g[i];if(g[i]>g[1-i])w++;else if(g[i]==g[1-i])d++;
+    KEYS.forEach(k=>tot[k]=(tot[k]||0)+Number((m.stats[k]||[])[i]||0))});
+  if(!list.length)return '<p>No approved games yet.</p>';
+  return `<p>${list.length} games: ${w} won, ${d} drawn, ${list.length-w-d} lost. Goals: ${goals}<br>Pass accuracy: ${tot.Passes?Math.round(100*tot['Successful Passes']/tot.Passes):0}%<br>Average possession: ${Math.round(tot.Possession/list.length)}%</p><p>`+
+    KEYS.slice(1).map(k=>`${k}: ${tot[k]}`).join('<br>')+'</p><p>'+list.slice(0,5).map(m=>`${esc(nameOf(m.u1))} ${m.g1}-${m.g2} ${esc(nameOf(m.u2))}`).join('<br>')+'</p>';
+}
+const blank=()=>({u1:'',u2:'',g1:'',g2:'',stats:Object.fromEntries(KEYS.map(k=>[k,['','']]))});
+function formHtml(){
+  const f=form.d;
+  const pick=k=>`<select data-f="${k}"><option value="">Choose player</option>${users.map(u=>`<option value="${u.id}" ${f[k]==u.id?'selected':''}>${esc(u.name)}</option>`).join('')}</select>`;
+  const num=(path,x)=>`<input data-f="${path}" type="number" inputmode="numeric" min="0" value="${esc(x)}">`;
+  return `<div class="c">${form.img?`<img src="${form.img}" style="width:100%">`:''}<p>Check every number before you continue.</p>
+  <div class="g"><span>${pick('u1')}</span><b>Player</b><span>${pick('u2')}</span>
+  ${num('g1',f.g1)}<b>Goals</b>${num('g2',f.g2)}
+  ${KEYS.map(k=>num(k+'|0',f.stats[k][0])+`<b>${k}</b>`+num(k+'|1',f.stats[k][1])).join('')}</div>
+  ${form.id?`<button data-a="ok">Approve and save</button><button data-a="rej">${form.status=='approved'?'Delete':'Reject'}</button>`:'<button data-a="send">Send for review</button>'}<button data-a="cancel">Cancel</button></div>`;
+}
+function resultsPage(){
+  const row=m=>`<div class="c">${esc(nameOf(m.u1))} ${m.g1}-${m.g2} ${esc(nameOf(m.u2))}<small>${m.status=='approved'?'Approved':'Waiting for admin'}</small>${admin()?`<button data-a="rev" data-id="${m.id}">${m.status=='approved'?'Edit':'Review'}</button>`:''}</div>`;
+  const list=[...matches].sort((a,b)=>(a.status=='approved')-(b.status=='approved')||when(b)-when(a));
+  return `<h1>Results</h1><p class="note">Upload the Full Time screen with both names and all numbers showing.</p><input type="file" accept="image/*" id="shot"><p id="msg">${esc(note)}</p>${form?formHtml():''}${list.slice(0,30).map(row).join('')}`;
+}
+
+// ---- reading the screenshot ----
+function dist(a,b){let p=[...Array(b.length+1).keys()];for(let i=1;i<=a.length;i++){const c=[i];for(let j=1;j<=b.length;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]!=b[j-1]));p=c}return p[b.length]}
+const clean=s=>s.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+function match(text){
+  let best='',score=.64,t=clean(text);
+  users.forEach(u=>{const n=clean(u.name);if(!n)return;const s=1-dist(t,n)/Math.max(t.length,n.length);if(s>score){score=s;best=u.id}});
+  return best;
+}
+function canvas(img,x,y,w,h,fn){
+  const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');g.drawImage(img,x,y,w,h,0,0,w,h);
+  if(fn){const d=g.getImageData(0,0,w,h),p=d.data;for(let i=0;i<p.length;i+=4){p[i]=p[i+1]=p[i+2]=fn(p[i],p[i+1],p[i+2])}g.putImageData(d,0,0)}
+  return c;
+}
+async function read(file){
+  const say=t=>{note=t;const m=document.getElementById('msg');if(m)m.textContent=t};
+  say('Reading screenshot… this can take a minute the first time.');
+  const img=await createImageBitmap(file),k=Math.min(1,2400/img.width);
+  const full=canvas(img,0,0,img.width,img.height),c=document.createElement('canvas');
+  c.width=img.width*k;c.height=img.height*k;c.getContext('2d').drawImage(full,0,0,c.width,c.height);
+  const W=c.width,H=c.height,worker=await Tesseract.createWorker('eng');
+  try{
+    await worker.setParameters({tessedit_pageseg_mode:'6'});
+    const {data}=await worker.recognize(canvas(c,0,0,W,H,(r,g,b)=>(r+g)/2>150?0:255));
+    const ft=data.words.find(w=>w.text=='Full');
+    if(!ft)throw Error('"Full Time" not found. Upload the full result screen.');
+    const y=ft.bbox.y0,h=ft.bbox.y1-y,y0=Math.max(0,Math.round(y-2.1*h));
+    const px=c.getContext('2d').getImageData(0,y0,W,10).data,runs=[];let s=-1;
+    for(let x=0;x<=W;x++){let n=0;if(x<W)for(let r=0;r<10;r++){const i=(r*W+x)*4;if(px[i]>170&&px[i+1]>170&&px[i+2]<110)n++}
+      if(n>=9){if(s<0)s=x}else{if(s>=0&&x-s>1.5*h)runs.push([s,x]);s=-1}}
+    const f=blank(),head=data.words.filter(w=>{const m=(w.bbox.y0+w.bbox.y1)/2;return m>y-2.2*h&&m<y});
+    const L=runs.length==2?runs[0][0]:W*.44,R=runs.length==2?runs[1][1]:W*.56;
+    f.u1=match(head.filter(w=>w.bbox.x1<=L+5).map(w=>w.text).join(''));
+    f.u2=match(head.filter(w=>w.bbox.x0>=R-5).map(w=>w.text).join(''));
+    KEYS.forEach(key=>{const m=data.text.match(new RegExp('(\\d+)\\s*%?\\s+'+key+'\\s+(\\d+)','i'));if(m)f.stats[key]=[m[1],m[2]]});
+    if(runs.length==2){
+      await worker.setParameters({tessedit_pageseg_mode:'10',tessedit_char_whitelist:'0123456789'});
+      for(const i of [0,1]){const [a,b]=runs[i],m=Math.round((b-a)*.12);
+        const r=await worker.recognize(canvas(c,a+m,y0+m/2,b-a-2*m,Math.round(1.75*h)-m,(r,g)=>(r+g)/2<120?0:255));
+        f['g'+(i+1)]=r.data.text.trim()}
+    }
+    const small=document.createElement('canvas');small.width=1000;small.height=Math.round(1000*H/W);small.getContext('2d').drawImage(c,0,0,1000,small.height);
+    form={d:f,img:small.toDataURL('image/jpeg',.6)};say('');
+  }finally{await worker.terminate()}
+}
+function pack(){
+  const d=JSON.parse(JSON.stringify(form.d));
+  if(!d.u1||!d.u2||d.u1==d.u2)throw Error('Choose two different members');
+  if([d.g1,d.g2,...Object.values(d.stats).flat()].some(x=>x===''))throw Error('Fill every number');
+  if(d.u1>d.u2){[d.u1,d.u2]=[d.u2,d.u1];[d.g1,d.g2]=[d.g2,d.g1];KEYS.forEach(k=>d.stats[k].reverse())}
+  return d;
+}
+async function resultAction(a,id){
+  if(a=='rev'){
+    const m=matches.find(x=>x.id==id),pic=await db.doc('shots/'+id).get();
+    form={id,status:m.status,img:pic.exists?pic.data().img:'',d:JSON.parse(JSON.stringify({u1:m.u1,u2:m.u2,g1:m.g1,g2:m.g2,stats:m.stats}))};note='';scrollTo(0,0);
+  }
+  if(a=='cancel'){form=null;note=''}
+  if(a=='send'){
+    const d=pack();
+    if(!admin()&&d.u1!=me.id&&d.u2!=me.id)throw Error('You can only send your own games');
+    const key=[d.u1,d.u2,d.g1,d.g2,...KEYS.flatMap(k=>d.stats[k])].join('_');
+    if(matches.some(m=>m.id==key))throw Error('This match was already sent');
+    const b=db.batch();
+    b.set(db.doc('matches/'+key),{...d,by:me.id,status:'pending',at:firebase.firestore.FieldValue.serverTimestamp()});
+    b.set(db.doc('shots/'+key),{by:me.id,img:form.img});
+    await b.commit();form=null;note='Sent for review';
+  }
+  if(a=='ok'||a=='rej'){
+    const b=db.batch(),ref=db.doc('matches/'+form.id);
+    if(a=='ok')b.update(ref,{...pack(),status:'approved'});else b.delete(ref);
+    b.delete(db.doc('shots/'+form.id));await b.commit();form=null;note=a=='ok'?'Approved':'Removed';
+  }
+  draw();
+}
+document.addEventListener('input',e=>{const p=e.target.dataset.f;if(!p||!form)return;const [k,i]=p.split('|');if(i)form.d.stats[k][i]=e.target.value;else form.d[k]=e.target.value});
+document.addEventListener('change',async e=>{
+  if(e.target.id!='shot'||!e.target.files[0])return;
+  try{await read(e.target.files[0])}catch(err){note=err.message||'Could not read the screenshot'}
+  draw();
+});
+
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-a]');if(!b)return;
+  const a=b.dataset.a,id=b.dataset.id,u=users.find(x=>x.id==id);
+  try{
+    if(a=='tab'){tab=id;draw()}
+    if(a=='open'){open=open==id?null:id;draw()}
+    if(a=='in')await auth.signInWithEmailAndPassword(mail(val('u')),val('p'));
+    if(a=='own'){
+      const name=val('u'),pass=val('p');checkName(name,pass);busy=true;
+      const c=await account(auth,mail(name),pass);
+      await db.doc('config/owner').set({uid:c.user.uid});
+      await db.doc('users/'+c.user.uid).set(profile(name,'owner'));
+      busy=false;start(c.user);
+    }
+    if(a=='add'){
+      const name=val('nu'),pass=val('np');checkName(name,pass);
+      if(users.some(x=>x.name.toLowerCase()==name.toLowerCase()))throw Error('That username is already a member');
+      const c=await account(maker,mail(name),pass);
+      await db.doc('users/'+c.user.uid).set(profile(name,'member'));
+      await maker.signOut();
+      document.getElementById('nu').value=document.getElementById('np').value='';
+      document.getElementById('msg').textContent=name+' added';
+    }
+    if(a=='block')await db.doc('users/'+id).update({blocked:!u.blocked});
+    if(a=='role')await db.doc('users/'+id).update({role:u.role=='admin'?'member':'admin'});
+    if(a=='del'){
+      if(b.textContent!='Tap again to remove'){b.textContent='Tap again to remove';return}
+      await db.doc('users/'+id).delete();
+    }
+    if(a=='save'){await db.doc('users/'+me.id).update({team:val('team'),squad:val('squad')});b.textContent='Saved'}
+    if(a=='out')await auth.signOut();
+    if(['rev','cancel','send','ok','rej'].includes(a))await resultAction(a,id);
+  }catch(err){
+    busy=false;
+    const text=/invalid-credential|wrong-password|user-not-found|invalid-login/.test(err.code+err.message)?'Wrong username or password':err.message;
+    const m=document.getElementById('msg');
+    if(me&&m)m.textContent=text;else if(!me)loginScreen(text);else b.textContent='Failed, try again';
+  }
+});
+auth.onAuthStateChanged(start);
+</script></body></html>
